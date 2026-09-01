@@ -35,6 +35,38 @@ def write_partitioned(df: pd.DataFrame, layer_dir: str, dataset: str, date_col: 
     return n
 
 
+def prune_stale_partitions(layer_dir: str, dataset: str, kept_dates: pd.Series) -> list[str]:
+    """Drop `dt=` partitions inside the written date range that the write did NOT touch.
+
+    `write_partitioned` overwrites only the partitions it writes, so a date that disappears from
+    the source is never cleaned up — it just sits there, frozen at whatever the last build that
+    still had it produced. That is not hypothetical: the MDS Silver cutover briefly emitted
+    `2026-01-15` and `2026-05-01` (both NSE holidays, absent from MDS today) carrying
+    `SYMBOL.NS`-suffixed rows. 265 of them survived the universe filter into training, and each
+    phantom session shifted every subsequent date in the backtest's 5-session rebalance grid.
+
+    Scoped to [min, max] of the written dates so a deliberately narrow rebuild cannot delete
+    history outside the window it was asked to produce.
+    """
+    import shutil
+
+    base = resolve(layer_dir) / dataset
+    if not base.exists() or kept_dates.empty:
+        return []
+    kept = set(pd.to_datetime(kept_dates).dt.strftime("%Y-%m-%d"))
+    lo, hi = min(kept), max(kept)
+    removed = []
+    for pdir in sorted(base.glob("dt=*")):
+        d = pdir.name.removeprefix("dt=")
+        if lo <= d <= hi and d not in kept:
+            shutil.rmtree(pdir)
+            removed.append(d)
+    if removed:
+        log.warning("Pruned %d stale partition(s) from %s/%s not present in the source: %s",
+                    len(removed), layer_dir, dataset, ", ".join(removed))
+    return removed
+
+
 def read_dataset(layer_dir: str, dataset: str, start: str | None = None, end: str | None = None) -> pd.DataFrame:
     """Read a full dataset (optionally date-bounded) via pyarrow dataset scan."""
     import pyarrow.dataset as ds
