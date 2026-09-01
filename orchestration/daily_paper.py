@@ -77,6 +77,15 @@ def main() -> int:
         from execution.paper_broker import rebalance, status
         rebalance()
 
+        # Publish today's ranked book. Cheap, and without it models/registry/signals_latest.csv
+        # silently goes stale — it sat at 2026-08-15 while the paper book kept trading, so the
+        # human-readable artefact and the machine's actual positions disagreed for over a week.
+        try:
+            from signals.generate_daily import main as sig
+            sig()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Signal publish skipped (%s).", exc)
+
         # Best-effort drift/IC-decay monitor — informational, never blocks.
         try:
             from monitoring.drift import run as drift_run
