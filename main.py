@@ -8,7 +8,8 @@ deliberately not wired.
 
 Examples:
   python main.py gold                           # silver (from MDS) → gold
-  python main.py train [--hpo]                  # walk-forward train + validate
+  python main.py train [--hpo]                  # walk-forward train + validate (writes a CANDIDATE)
+  python main.py promote                        # gate the candidate, then install it for serving
   python main.py backtest                       # cost-aware backtest
   python main.py signals                        # today's ranked signals
   python main.py synth                          # generate synthetic data (dev/verify)
@@ -26,11 +27,14 @@ log = get_logger("cli")
 def main() -> None:
     ap = argparse.ArgumentParser(prog="stock-predictor")
     ap.add_argument("cmd", choices=[
-        "gold", "train", "backtest", "signals", "refdata",
+        "gold", "train", "promote", "backtest", "signals", "refdata",
         "monitor", "paper", "synth", "all",
     ])
     ap.add_argument("extra", nargs="*")
     ap.add_argument("--hpo", action="store_true", help="enable Optuna HPO in training")
+    ap.add_argument("--force", action="store_true",
+                    help="paper: rebalance now, ignoring the session cadence; "
+                         "promote: install a candidate that FAILED the gate")
     args = ap.parse_args()
 
     if args.cmd == "refdata":
@@ -42,6 +46,9 @@ def main() -> None:
     elif args.cmd == "train":
         from models.train import run
         run(do_hpo=args.hpo)
+    elif args.cmd == "promote":
+        from models.promote import promote
+        raise SystemExit(promote(force=args.force))
     elif args.cmd == "backtest":
         from backtest.run import main as bt
         bt()
@@ -53,7 +60,7 @@ def main() -> None:
         monitor()
     elif args.cmd == "paper":
         from execution.paper_broker import rebalance
-        rebalance()
+        rebalance(force=args.force)
     elif args.cmd == "synth":
         from tests.synthetic_data import write_bronze
         write_bronze()
@@ -62,7 +69,9 @@ def main() -> None:
         from features.build_gold import build_gold
         from models.train import run as train
         from backtest.run import main as bt
+        # Deliberately no promote step: `all` measures, a human promotes.
         build_gold(); train(do_hpo=args.hpo); bt()
+        log.info("train+backtest complete. Nothing deployed — run `python main.py promote`.")
 
 
 if __name__ == "__main__":
