@@ -6,6 +6,68 @@ Gold). Survivorship bias is now **fully corrected and quantified** for the recon
 Sections below are a chronological ledger; the earliest ones describe pre-backfill states — **the
 MEASURED IMPACT section is the current truth.**
 
+---
+
+## UPDATE 2026-08-26 — universe widened to NIFTY500. Same bias *class*, wider *gap*.
+
+`universe.index` is now **NIFTY500**. What changed, measured rather than assumed:
+
+| | NIFTY200 (before) | NIFTY500 (now) |
+|---|---|---|
+| Wayback snapshots | 5 (2017-11 → 2024-01) | **9 (2018-10 → 2026-05)** |
+| reconstitution events derived | 220 | **578** |
+| losers reinstated | 110 | **289** |
+| symbols ever a member | 310 | **786** |
+| …with any bar in MDS Silver | 310 (**all**) | **723** (63 have none) |
+| Gold rows / symbols | 484,578 / 310 | **1,625,362 / 723** |
+| members on a recent session | ~200 | ~490 |
+
+**The membership-count overshoot is unchanged in proportion, which is the point.** The seed+replay
+model reinstates losers but drops join-date corrections, so the reconstructed universe is *too big*
+in the middle years — it peaks at 642 names in 2023 against a nominal 500. That is **128% of
+nominal, versus 129% for the NIFTY200 build** (peak 258 against 200). Widening did not introduce a
+new bias class; it scaled the existing one. The curve:
+
+```
+       2015 2016 2017 2018 2019 2020 2021 2022 2023 2024 2025 2026
+N500    310  319  334  356  578  591  606  632  642  578  533  500
+N200    147  151  157  241  246  249  253  257  258  188  194  200
+```
+
+### Two things that are genuinely WORSE at 500 — do not let the table above hide them
+
+1. **63 reinstated losers have zero bars in MDS and therefore cannot enter the backtest.**
+   For NIFTY200 this number was **0** — all 310 names had data, including the 29 that
+   `bhavcopy_backfill.py` sourced from raw NSE. The missing 63 are mostly the 2019–21 PSU bank
+   mergers and delistings (ANDHRABANK, CORPBANK, DENABANK, VIJAYABANK, ALBK, ORIENTBANK,
+   LAKSHVILAS, JETAIRWAYS, IL&FSTRANS, RNAVAL, SREINFRA, …) — i.e. **precisely the worst-outcome
+   names**, so their absence biases the backtest *optimistically*. This is a real re-opening of the
+   gap that the 2026-07-25 entry declared closed, and it is a lower bound again for the wider
+   universe. Closing it means getting those names into MDS Bronze, not into this project.
+
+2. **Pre-2018 coverage is thinner.** The first NIFTY500 snapshot is 2018-10-04; the first NIFTY200
+   snapshot was 2017-11-13. The 2015–2018 stretch of the sample is reconstructed from seed +
+   listing clamp alone — 310/500 names in 2015, 62% of nominal, against 74% for NIFTY200. Early
+   folds are the least trustworthy part of the widened backtest.
+
+Also noted, not a bias: **NAM-INDIA** is a current NIFTY500 constituent absent from MDS
+`dim.instrument` entirely, so it is never tradable. One name in 500; an MDS coverage gap, not a
+membership error.
+
+### Mechanical fixes that came with the widening
+
+- **Listing bounds now come from MDS Silver, not the retired local Bronze lake**
+  (`_listing_bounds_from_mds`). This was load-bearing, not tidying: Bronze only ever held the
+  NIFTY200 backfill, so `.map(bounds)` would have returned NaN for exactly the ~400 new names and
+  the clamp would have skipped them — seeding every recent listing at `history_start` and
+  re-creating the "IPO winner backfilled to 2015" artifact this clamp exists to kill. A clamp that
+  covers some names and not others is worse than none, because it looks like it worked.
+  It clamped **199 intervals** and dropped 3 collapsed ones on this build.
+- Membership CSV, reconstitution-events CSV and the Wayback snapshot cache are **per-index**, and
+  the snapshot plausibility floor scales with the index (75% of nominal) instead of the old literal
+  `>= 150`, which would have accepted a 200-name dump as a NIFTY500 snapshot and read 300 real
+  members as demoted on that date. Guarded by tests in `tests/test_pit_membership.py`.
+
 **UPDATE 2026-07-25 — the final 29 delisted names are now backfilled (no longer a lower bound).**
 The 29 truly-delisted/merged names Kite couldn't serve (DHFL, RCOM, HDFC-merged, GRUH, SYNDIBANK,
 GSKCONS, FRETAIL, …) were sourced from **authoritative raw NSE bhavcopy** (`ingest/bhavcopy_backfill.py`),

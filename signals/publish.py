@@ -136,6 +136,30 @@ def publish(ranked: pd.DataFrame, as_of, model_version: str = "lgbm_ranker_v1") 
                 )
                 published += 1
 
+            # Retract anything this app published for the same date that is not in
+            # the book we just wrote.
+            #
+            # The loop above is a pure upsert keyed on the symbol, so a symbol
+            # that LEAVES the book is never touched — it just stays behind,
+            # actionable, from whatever run last emitted it. Shrink the universe
+            # and the date becomes a blend of two models: on 2026-08-31 that was
+            # 186 rows from the NIFTY200 baseline sitting alongside 268 left by
+            # the NIFTY500 run, every one of them still flagged actionable.
+            #
+            # Retracted, not deleted — `is_actionable = false` is what
+            # `common.v_signal_agreement` filters on, so consumers stop seeing
+            # them while the record of what was signalled and withdrawn survives.
+            cur.execute(
+                "UPDATE common.signal SET is_actionable = false "
+                " WHERE app_code = %s AND as_of_date = %s AND is_actionable "
+                "   AND symbol <> ALL(%s)",
+                (APP_CODE, as_of, list(ranked["symbol"])),
+            )
+            retracted = cur.rowcount
+            if retracted:
+                log.warning("retracted %d stale signal(s) for %s — published by an earlier "
+                            "run on a universe this book no longer covers", retracted, as_of)
+
             cur.execute(
                 "UPDATE meta.prediction_run SET ended_at=now(), status='succeeded', "
                 "rows_written=%s WHERE run_id=%s", (published, run_id))

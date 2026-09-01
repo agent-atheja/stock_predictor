@@ -8,9 +8,17 @@ project:
   timezone: Asia/Kolkata
 
 universe:
-  # Point-in-time NIFTY 100/200 membership drives the tradable set.
-  index: NIFTY200            # NIFTY100 | NIFTY200
+  # Point-in-time index membership drives the tradable set. Every path below is per-index so
+  # two universes can coexist on disk — switching `index` must not silently reuse another
+  # index's membership or event log.
+  # Back on NIFTY200 as of 2026-09-01. The NIFTY500 switch was live but never gated:
+  # the model trained on it (models/registry/candidates/nifty500-2026-08-26/) scores
+  # OOS IC 0.0137 against the baseline's 0.0211 and fails every promotion check.
+  # The nifty500_* files are kept — re-qualify that universe through `main.py promote`
+  # rather than by editing this line.
+  index: NIFTY200            # NIFTY50 | NIFTY100 | NIFTY200 | NIFTY500
   pit_membership_csv: config/nifty200_membership_history.csv
+  reconstitution_events_csv: config/nifty200_reconstitution_events.csv
   min_price_inr: 50          # penny-stock floor
   min_avg_turnover_cr: 5     # 20d avg daily turnover (₹ crore) liquidity floor
 
@@ -80,12 +88,31 @@ backtest:
   # Gross-exposure multiplier by volatility regime [low, mid, high]. De-gross in high-vol
   # (crash) regimes to cut drawdown; the rest sits in cash (0 return) for that period.
   regime_gross_scaling: [1.0, 1.0, 0.75]
+  # Paper-broker rebalance cadence, in trading sessions. Null = follow label.horizon_days, which
+  # is what backtest.engine._rebalance_dates uses — keep them equal or paper P&L is not comparable
+  # to the backtest (daily stepping on a 5-day label pays the round trip 5x per holding period).
+  rebalance_every_days: null
   # EWMA smoothing of scores across rebalances (1.0 = no smoothing). Lower = stickier books =
   # less turnover = less cost/tax drag, at some ranking freshness cost.
   score_smoothing_alpha: 0.6
   # Implementation shortfall: signals form on close t but fill at t+1. Extra bps on traded
   # notional for that gap, on top of the modeled slippage.
   impl_shortfall_bps: 5
+
+# Promotion gate. Training MEASURES; it does not deploy. `main.py train` writes the fitted model
+# to models/registry/candidate_model/, and only `main.py promote` installs it into final_model/,
+# which is the single thing signals and the paper broker load. The thresholds below are what a
+# candidate must beat, read against docs/baseline_reference.json.
+#
+# This exists because the opposite happened: a 2026-08-26 run trained on the widened NIFTY500
+# universe and wrote straight into final_model/, so a model with OOS IC 0.0137 (t=4.5) replaced
+# the gated 0.0211 (t=6.4) baseline with no decision taken and nothing logged. It then traded.
+promotion:
+  baseline_reference: docs/baseline_reference.json
+  min_mean_ic_ratio: 0.85         # candidate mean IC as a fraction of the baseline's
+  min_ic_tstat: 5.0               # baseline is 6.41; below 5 the edge is not established
+  max_ic_by_year_delta: 0.008     # per-year |Δ| vs baseline — the tolerance the cutover measured
+  max_extra_negative_ic_years: 0  # candidate may not add negative-IC years the baseline lacked
 
 concurrency:
   # I/O-bound (Kite/jugaad fetches) — threaded, rate-limited

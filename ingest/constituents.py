@@ -4,7 +4,7 @@ The tradable universe on any date must be the stocks that were ACTUALLY in the i
 including names later delisted or demoted. We keep a membership-history CSV with effective
 date ranges and answer `members_on(date)` from it.
 
-CSV schema (config/nifty200_membership_history.csv):
+CSV schema (config.universe.pit_membership_csv, e.g. config/nifty500_membership_history.csv):
     symbol,valid_from,valid_to        # valid_to blank/9999-12-31 = still a member
 
 If the history CSV is absent we fall back to a current-snapshot file so the pipeline still
@@ -56,7 +56,7 @@ def all_symbols_ever() -> list[str]:
 def _current_snapshot_fallback() -> pd.DataFrame:
     """Dev fallback: read a plain list of current constituents if present, else a tiny stub."""
     cfg = load_config()
-    snap = resolve("config/nifty200_current.csv")
+    snap = resolve(f"config/{str(cfg.universe.index).lower()}_current.csv")
     if snap.exists():
         syms = pd.read_csv(snap)["symbol"].tolist()
     else:

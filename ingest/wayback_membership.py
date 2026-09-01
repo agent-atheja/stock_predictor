@@ -1,19 +1,27 @@
-"""Reconstruct NIFTY 200 membership history from Wayback Machine snapshots of the index
+"""Reconstruct index membership history from Wayback Machine snapshots of the index
 constituent CSV — a free, self-contained (partial) survivorship fix.
 
+Works for whichever index ``config.universe.index`` names; the constituent-CSV filename, the
+snapshot cache and the plausibility floor all derive from it, so nothing here is pinned to one
+index. Snapshot coverage is per-index and differs: NIFTY500 has more archived snapshots than
+NIFTY200, but reconstitutes far more names between them (see HONEST LIMITS).
+
 Method:
-  1. Query the Wayback CDX API for every archived snapshot of ind_nifty200list.csv across the
+  1. Query the Wayback CDX API for every archived snapshot of ind_<index>list.csv across the
      hosts NSE has used (niftyindices.com, *.nseindia.com), dedup by content digest.
   2. Download each snapshot's raw CSV → the exact member set on that date.
   3. Diff consecutive snapshots to derive reconstitution EVENTS, mapped onto our seed+replay model:
        • current member absent early then present later → 'add' at first-seen (join-date fix)
        • non-current name seen in a snapshot (delisted/demoted) → 'add' at first-seen +
          'remove' at the snapshot after last-seen (reinstates the loser into the universe)
-  4. Write config/reconstitution_events.csv, then build_pit_membership() replays them + clamps.
+  4. Write config.universe.reconstitution_events_csv, then build_pit_membership() replays
+     them + clamps.
 
-HONEST LIMITS (Wayback coverage is sparse — ~8 snapshots, 2017–2024):
+HONEST LIMITS (Wayback coverage is sparse — a handful of snapshots over ~8 years):
   • effective dates are APPROXIMATE (= snapshot date, not the true review date).
   • names added AND removed between two snapshots are invisible; pre-first-snapshot is uncovered.
+  • the wider the index, the WORSE this is per name: a snapshot gap hides a fixed *fraction* of
+    reconstitutions, and NIFTY500 churns several times as many names per review as NIFTY200.
   • current members present in the EARLIEST snapshot are left at the seed start (we cannot prove a
     later join within coverage) — refined only by the listing-bound clamp.
 This is a real but partial improvement; see config/RESIDUAL_BIAS.md.
@@ -37,11 +45,30 @@ log = get_logger(__name__)
 
 _UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) research/1.0"}
 _CDX = "http://web.archive.org/cdx/search/cdx"
-# niftyindices.com holds all usable snapshots; the nseindia.com CDX endpoints reliably time out
-# and add nothing, so they are omitted to keep refreshes fast. Re-add if you need wider coverage.
-_HOSTS = [
-    "niftyindices.com/IndexConstituent/ind_nifty200list.csv",
-]
+
+# Nominal constituent count per index — used only for the snapshot plausibility floor below.
+_INDEX_SIZE = {"NIFTY50": 50, "NIFTY100": 100, "NIFTY200": 200, "NIFTY500": 500}
+
+
+def _index() -> str:
+    return str(load_config().universe.index).upper()
+
+
+def _hosts(index: str) -> list[str]:
+    """CDX targets for `index`. niftyindices.com holds all usable snapshots; the nseindia.com
+    endpoints reliably time out and add nothing, so they are omitted to keep refreshes fast."""
+    from ingest.reference_data import _INDEX_CSV
+
+    if index not in _INDEX_CSV:
+        raise ValueError(f"Unsupported index {index}; choose {list(_INDEX_CSV)}")
+    return [f"niftyindices.com/IndexConstituent/{_INDEX_CSV[index]}"]
+
+
+def _min_plausible_members(index: str) -> int:
+    """Floor for accepting a snapshot as a real constituent dump rather than an error page or a
+    truncated fetch. Scaled to the index (75% of nominal) — a fixed 150 would accept a NIFTY200
+    dump as if it were NIFTY500 and silently mark 300 real members as demoted on that date."""
+    return int(0.75 * _INDEX_SIZE.get(index, 200))
 
 
 def _cdx_snapshots(url: str) -> list[tuple[str, str]]:
@@ -76,27 +103,32 @@ def _fetch_snapshot_symbols(timestamp: str, original: str) -> set[str] | None:
     return None
 
 
-def _snapshot_cache_path():
-    return resolve("datalake/cache") / "wayback_nifty200_snapshots.json"
+def _snapshot_cache_path(index: str):
+    # Per-index filename: one shared cache would serve a NIFTY200 snapshot set to a NIFTY500 run
+    # with no error, and the diff would read 300 absent names as demotions.
+    return resolve("datalake/cache") / f"wayback_{index.lower()}_snapshots.json"
 
 
-def collect_snapshots(use_cache: bool = True) -> list[tuple[pd.Timestamp, set[str]]]:
+def collect_snapshots(use_cache: bool = True, index: str | None = None
+                      ) -> list[tuple[pd.Timestamp, set[str]]]:
     """Gather (date, member_set) for every distinct snapshot across all known hosts, sorted.
     Cached to disk (Wayback is slow and we should not re-hammer it) — delete the cache to refresh."""
     import json
 
-    cache = _snapshot_cache_path()
+    index = (index or _index()).upper()
+    cache = _snapshot_cache_path(index)
     if use_cache and cache.exists():
         raw = json.loads(cache.read_text())
         log.info("Loaded %d Wayback snapshots from cache %s", len(raw), cache.name)
         return [(pd.Timestamp(d), set(syms)) for d, syms in raw]
 
+    floor = _min_plausible_members(index)
     seen_digests: dict[str, tuple[pd.Timestamp, set[str]]] = {}
-    for host in _HOSTS:
+    for host in _hosts(index):
         for ts, original in _cdx_snapshots(host):
             date = pd.to_datetime(ts[:8], format="%Y%m%d")
             syms = _fetch_snapshot_symbols(ts, original)
-            if syms and len(syms) >= 150:  # sanity: a real NIFTY200 dump is ~200 names
+            if syms and len(syms) >= floor:  # sanity: a real dump is ~_INDEX_SIZE[index] names
                 key = f"{date:%Y%m%d}"
                 # keep the first good snapshot per calendar day
                 if key not in seen_digests:
@@ -195,13 +227,14 @@ def derive_events(snaps: list[tuple[pd.Timestamp, set[str]]], current: set[str],
     return ev
 
 
-def run(dry: bool = False) -> pd.DataFrame:
+def run(dry: bool = False, index: str | None = None) -> pd.DataFrame:
     cfg = load_config()
-    with stage(log, "wayback-membership"):
-        snaps = collect_snapshots()
+    index = (index or str(cfg.universe.index)).upper()
+    with stage(log, f"wayback-membership[{index}]"):
+        snaps = collect_snapshots(index=index)
         log.info("Collected %d usable snapshots spanning %s..%s", len(snaps),
                  snaps[0][0].date() if snaps else "—", snaps[-1][0].date() if snaps else "—")
-        current = set(pd.read_csv(resolve(f"config/{cfg.universe.index.lower()}_current.csv"))
+        current = set(pd.read_csv(resolve(f"config/{index.lower()}_current.csv"))
                       ["symbol"].astype(str).str.strip().str.upper())
         events = derive_events(snaps, current, safe_only=True)
         src = events.get("source", pd.Series(dtype=str))
@@ -213,7 +246,9 @@ def run(dry: bool = False) -> pd.DataFrame:
             print(events.to_string(index=False) if not events.empty else "(no events derived)")
             return events
 
-        out = resolve("config/reconstitution_events.csv")
+        from ingest.reference_data import _events_csv_path
+
+        out = _events_csv_path()
         events.to_csv(out, index=False)
         log.info("Wrote %d reconstitution events → %s", len(events), out.name)
 

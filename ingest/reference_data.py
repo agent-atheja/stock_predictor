@@ -156,10 +156,60 @@ def _replay_events(seed: pd.DataFrame, events: pd.DataFrame, history_start: pd.T
     return hist
 
 
+def _listing_bounds_from_mds() -> pd.Series:
+    """First observed bar per symbol from MDS Silver. Empty Series if MDS is not in use.
+
+    This is the listing-bound source whenever ``USE_MDS_SILVER=1``, and it has to be: the local
+    Bronze lake was retired to ``archive/`` and only ever held the NIFTY200 backfill. Widening the
+    universe adds names that have **no local Bronze bars at all**, so ``.map(bounds)`` would yield
+    NaN for exactly the new names and the clamp would silently skip them — seeding every recent
+    listing at ``history_start`` and re-introducing the "IPO winner backfilled to 2015" artifact
+    the clamp exists to kill. A partial clamp is worse than a loud missing one, because it looks
+    like it worked.
+    """
+    from core.mds_source import _load_env, is_enabled
+
+    if not is_enabled():
+        return pd.Series(dtype="datetime64[ns]")
+
+    import os
+
+    if "MDS_READER_DSN" not in os.environ:
+        _load_env()
+    dsn = os.environ.get("MDS_READER_DSN")
+    if not dsn:
+        raise RuntimeError(
+            "USE_MDS_SILVER=1 but MDS_READER_DSN is unset — cannot read listing bounds. "
+            "Refusing to fall back to the retired local Bronze lake, which covers only the "
+            "old universe and would clamp some names and not others.")
+
+    import psycopg2
+
+    conn = psycopg2.connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT symbol, min(trade_date) FROM silver.v_equity_ohlcv_published "
+                        "GROUP BY symbol")
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    if not rows:
+        return pd.Series(dtype="datetime64[ns]")
+    b = pd.DataFrame(rows, columns=["symbol", "date"])
+    # MDS is canonical SYMBOL.NS; this project is bare. Convert at the boundary, as everywhere else.
+    b["symbol"] = b["symbol"].astype(str).str.strip().str.upper().str.replace(r"\.NS$", "", regex=True)
+    b["date"] = pd.to_datetime(b["date"])
+    log.info("Listing bounds from MDS Silver: %d symbols, earliest %s",
+             b["symbol"].nunique(), b["date"].min().date())
+    return b.groupby("symbol")["date"].min()
+
+
 def _listing_bounds_from_bronze() -> pd.Series:
-    """First observed price-bar date per symbol from the Bronze layer — a hard, self-contained
-    LOWER BOUND on index membership (a stock cannot be in an index before it is listed/traded).
-    Empty Series if Bronze is absent. Provenance: our own ingested data, not a third party."""
+    """First observed price-bar date per symbol from the local Bronze layer — a hard,
+    self-contained LOWER BOUND on index membership (a stock cannot be in an index before it is
+    listed/traded). Empty Series if Bronze is absent. Legacy path: Bronze is retired, so this
+    only runs when USE_MDS_SILVER is off."""
     import glob
 
     cfg = load_config()
@@ -201,7 +251,17 @@ def _clamp_to_listing_bounds(hist: pd.DataFrame, bounds: pd.Series) -> pd.DataFr
     return hist
 
 
-def build_pit_membership(events_csv: str = "config/reconstitution_events.csv",
+def _events_csv_path(events_csv: str | None = None):
+    """Where this index's reconstitution log lives. Per-index by config, because a shared
+    filename means switching `universe.index` replays the *previous* index's events onto the new
+    seed — every event lands on a symbol that may not be in this index, and the warnings look
+    like ordinary sparse-coverage noise."""
+    cfg = load_config()
+    return resolve(events_csv or getattr(cfg.universe, "reconstitution_events_csv",
+                                         "config/reconstitution_events.csv"))
+
+
+def build_pit_membership(events_csv: str | None = None,
                          clamp_listing: bool = True) -> pd.DataFrame:
     """Build point-in-time index membership — the survivorship fix, end to end.
 
@@ -218,7 +278,7 @@ def build_pit_membership(events_csv: str = "config/reconstitution_events.csv",
     history_start = pd.to_datetime(cfg.data.history_start)
     seed = seed_membership_history()  # current constituents, valid_from = history_start
 
-    events_path = resolve(events_csv)
+    events_path = _events_csv_path(events_csv)
     if events_path.exists() and not (raw := pd.read_csv(events_path)).empty:
         hist = _replay_events(seed, _validate_events(raw, events_path.name), history_start)
     else:
@@ -233,7 +293,10 @@ def build_pit_membership(events_csv: str = "config/reconstitution_events.csv",
         hist["valid_to"] = pd.to_datetime(hist["valid_to"])
 
     if clamp_listing:
-        hist = _clamp_to_listing_bounds(hist, _listing_bounds_from_bronze())
+        bounds = _listing_bounds_from_mds()
+        if bounds.empty:
+            bounds = _listing_bounds_from_bronze()
+        hist = _clamp_to_listing_bounds(hist, bounds)
 
     out = resolve(cfg.universe.pit_membership_csv)
     hist.sort_values(["symbol", "valid_from"]).to_csv(out, index=False)
@@ -242,7 +305,7 @@ def build_pit_membership(events_csv: str = "config/reconstitution_events.csv",
     return hist
 
 
-def apply_reconstitution_events(events_csv: str = "config/reconstitution_events.csv") -> pd.DataFrame:
+def apply_reconstitution_events(events_csv: str | None = None) -> pd.DataFrame:
     """Backward-compatible alias. Prefer build_pit_membership(), which also applies the
     self-contained listing-bound survivorship clamp."""
     return build_pit_membership(events_csv=events_csv, clamp_listing=True)

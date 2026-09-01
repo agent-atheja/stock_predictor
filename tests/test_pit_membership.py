@@ -86,3 +86,54 @@ def test_clamp_noop_when_listed_before_history_start():
     bounds = pd.Series({"LEGACY": pd.Timestamp("2010-01-01")})  # listed before window
     hist = rd._clamp_to_listing_bounds(seed, bounds)
     assert hist[hist.symbol == "LEGACY"].iloc[0].valid_from == _HS
+
+
+# ── per-index plumbing ───────────────────────────────────────────────────────
+# Everything below guards one failure mode: widening `universe.index` while some path,
+# cache or threshold stays pinned to the old index. Every case is silent — the pipeline
+# runs, the frame arrives, and only the universe is quietly wrong.
+
+def test_index_derived_paths_match_configured_index():
+    """pit_membership_csv and reconstitution_events_csv must name the configured index.
+    A stale path reuses another index's membership with no error anywhere."""
+    from core.config import load_config
+
+    u = load_config().universe
+    idx = str(u.index).lower()
+    assert idx in u.pit_membership_csv, \
+        f"pit_membership_csv {u.pit_membership_csv!r} does not match index {u.index!r}"
+    assert idx in u.reconstitution_events_csv, \
+        f"reconstitution_events_csv {u.reconstitution_events_csv!r} does not match index {u.index!r}"
+
+
+def test_snapshot_cache_is_per_index():
+    """One shared cache would serve a NIFTY200 snapshot set to a NIFTY500 run, and the diff
+    would read the 300 absent names as demotions on that date."""
+    from ingest import wayback_membership as wb
+
+    assert wb._snapshot_cache_path("NIFTY200") != wb._snapshot_cache_path("NIFTY500")
+
+
+def test_snapshot_plausibility_floor_scales_with_index():
+    """A fixed floor (the old literal 150) accepts a 200-name dump as a NIFTY500 snapshot."""
+    from ingest import wayback_membership as wb
+
+    assert wb._min_plausible_members("NIFTY500") > 200
+    assert wb._min_plausible_members("NIFTY200") <= 200
+    assert wb._min_plausible_members("NIFTY500") > wb._min_plausible_members("NIFTY200")
+
+
+def test_wayback_host_follows_index():
+    from ingest import wayback_membership as wb
+
+    assert "nifty500" in wb._hosts("NIFTY500")[0]
+    assert "nifty200" in wb._hosts("NIFTY200")[0]
+
+
+def test_mds_source_index_defaults_to_config():
+    """read_silver must not carry a literal index default: widening the config would keep
+    pulling the old index's membership and silently hand back a narrower universe."""
+    from core.config import load_config
+    from core.mds_source import _configured_index
+
+    assert _configured_index() == str(load_config().universe.index).upper()
