@@ -63,8 +63,42 @@ def feature_drift(reference_days: int = 756, recent_days: int = 63) -> dict:
     return {"per_feature": out, "n_significant": n_sig, "retrain_recommended": n_sig >= 3}
 
 
+def _serving_model() -> dict:
+    """What is actually loaded by signals and the paper broker, as recorded at promotion.
+
+    The registry root holds the *latest measurement*, which is not necessarily the
+    model that trades. Reporting on the former while the latter serves is how a
+    regression stays invisible.
+    """
+    reg = resolve(load_config().model.registry_dir)
+    promoted = reg / "final_model" / "promoted.json"
+    if not promoted.exists():
+        return {"promoted_at": None,
+                "note": "final_model/ carries no promotion record — it predates the gate, "
+                        "or was written directly by a training run"}
+    rec = json.loads(promoted.read_text())
+    return {"promoted_at": rec.get("promoted_at"),
+            "against_baseline": rec.get("against_baseline"),
+            "forced": rec.get("forced"),
+            "universe": rec.get("universe"),
+            "promoted_mean_ic": (rec.get("oos_summary") or {}).get("mean_ic")}
+
+
 def ic_decay(recent_days: int = 126, ic_floor: float = 0.005) -> dict:
-    """Compare recent OOS Rank IC to the model's historical mean; flag if the edge has faded."""
+    """Compare recent OOS Rank IC to the promoted baseline; flag if the edge has faded.
+
+    **The comparison used to be against the model's own training IC**, recomputed
+    from whatever ``oos_predictions.parquet`` happened to hold. That silently
+    re-baselines on every retrain: after 2026-08-26 replaced a 0.0211 baseline
+    with a 0.0137 model, this function reported ``historical_mean_ic = 0.0137``
+    and ``edge_decayed = False``. The number it was measuring against had moved
+    with the thing it was supposed to be measuring, so a 35% loss of edge read as
+    healthy. The absolute ``ic_floor`` could not catch it either — 0.0137 clears
+    0.005 comfortably.
+
+    So the baseline is now read from ``docs/baseline_reference.json``, which does
+    not move when a model is retrained.
+    """
     reg = resolve(load_config().model.registry_dir)
     path = reg / "oos_predictions.parquet"
     if not path.exists():
@@ -74,10 +108,28 @@ def ic_decay(recent_days: int = 126, ic_floor: float = 0.005) -> dict:
     ic = daily_rank_ic(oos["score"], oos["fwd_ret_5d"], oos["date"])
     recent = ic[ic.index >= ic.index.max() - pd.Timedelta(days=recent_days)]
     hist_mean, recent_mean = float(ic.mean()), float(recent.mean()) if len(recent) else np.nan
+
+    cfg = load_config()
+    baseline_ic, baseline_id = None, None
+    ref = resolve(cfg.promotion.baseline_reference)
+    if ref.exists():
+        ref_doc = json.loads(ref.read_text())
+        baseline_ic = (ref_doc.get("oos_summary") or {}).get("mean_ic")
+        baseline_id = ref_doc.get("baseline_id")
+
     decayed = not np.isnan(recent_mean) and recent_mean < ic_floor
+    # A candidate that no longer clears the gate it would have to pass is the
+    # signal worth acting on, and it is not the same question as decay.
+    below_baseline = (
+        baseline_ic is not None
+        and hist_mean < float(baseline_ic) * cfg.promotion.min_mean_ic_ratio
+    )
     return {
-        "historical_mean_ic": round(hist_mean, 4),
+        "measured_mean_ic": round(hist_mean, 4),
         "recent_mean_ic": round(recent_mean, 4) if not np.isnan(recent_mean) else None,
+        "baseline_id": baseline_id,
+        "baseline_mean_ic": baseline_ic,
+        "below_promotion_gate": bool(below_baseline),
         "ic_floor": ic_floor,
         "edge_decayed": decayed,
         "retrain_recommended": decayed,
@@ -85,7 +137,8 @@ def ic_decay(recent_days: int = 126, ic_floor: float = 0.005) -> dict:
 
 
 def run() -> dict:
-    report = {"feature_drift": feature_drift(), "ic_decay": ic_decay()}
+    report = {"serving_model": _serving_model(),
+              "feature_drift": feature_drift(), "ic_decay": ic_decay()}
     report["retrain_recommended"] = bool(
         report["feature_drift"].get("retrain_recommended") or report["ic_decay"].get("retrain_recommended")
     )

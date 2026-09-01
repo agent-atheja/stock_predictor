@@ -17,7 +17,7 @@ from __future__ import annotations
 import pandas as pd
 
 from core.config import load_config
-from core.io import read_dataset, write_partitioned
+from core.io import prune_stale_partitions, read_dataset, write_partitioned
 from core.logging_setup import get_logger, stage
 from core.parallel import cpu_map
 from features.market_structure import add_market_structure
@@ -88,6 +88,9 @@ def build_gold() -> int:
         gold = panel[keep].copy()
         gold = gold.dropna(subset=["ret_63d", "vol_63d", "beta_63d"])  # feature warm-up
         n = write_partitioned(gold, cfg.data.gold, "features", date_col="date")
+        # Sessions that vanish from Silver must vanish from Gold. Without this a partition the
+        # source no longer produces is simply never overwritten and lingers as a phantom session.
+        prune_stale_partitions(cfg.data.gold, "features", gold["date"])
     log.info("Gold built: %d rows, %d features, %d symbols", n, len(FEATURE_COLS), gold["symbol"].nunique())
     return n
 

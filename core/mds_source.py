@@ -114,16 +114,30 @@ def is_enabled() -> bool:
     return os.environ.get(_ENV_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _configured_index() -> str:
+    """The index this project's universe is defined by, from config.universe.index.
+
+    Not a literal default: the universe is a *config* decision, and hardcoding
+    one index here means widening the universe silently keeps pulling the old
+    one — the frame still arrives, ``is_member`` is still a real column, and the
+    only symptom is a smaller tradable set than the config asked for.
+    """
+    from core.config import load_config
+    return str(load_config().universe.index).upper()
+
+
 def read_silver(start: Optional[str] = None, end: Optional[str] = None,
-                index_name: str = "NIFTY200",
+                index_name: Optional[str] = None,
                 members_only: bool = True) -> pd.DataFrame:
     """Return the Silver panel from MDS, shaped exactly like the Parquet one.
+
+    ``index_name`` defaults to ``config.universe.index``.
 
     ``members_only`` restricts to symbols that have EVER been in ``index_name``
     — the equivalent of this project's ``all_symbols_ever()``. MDS publishes the
     full ~3,100-symbol NSE universe, but ``apply_universe_filter`` discards
-    non-members downstream anyway, so building technicals for the other ~2,900
-    is pure cost. Set it False only to deliberately widen the universe.
+    non-members downstream anyway, so building technicals for the rest is pure
+    cost. Set it False only to deliberately widen the universe.
 
     Raises on failure rather than returning empty: an empty Silver frame makes
     ``build_gold`` log "run bronze_to_silver first" and exit 0, which looks like
@@ -135,6 +149,7 @@ def read_silver(start: Optional[str] = None, end: Optional[str] = None,
     # an unpinned end silently extends the test window, which shows up as a
     # model-quality change when it is really a different period.
     end = end or os.environ.get("MDS_SILVER_END") or None
+    index_name = (index_name or _configured_index()).upper()
 
     if "MDS_READER_DSN" not in os.environ:
         _load_env()
@@ -149,6 +164,23 @@ def read_silver(start: Optional[str] = None, end: Optional[str] = None,
     conn = psycopg2.connect(dsn)
     try:
         with conn.cursor() as cur:
+            # Membership pre-check. Without it an unknown index_name makes the
+            # members CTE empty, which returns zero rows and surfaces below as
+            # "is day_ready published?" — pointing at the daily pipeline for
+            # what is really a reference-data gap. The two need different fixes.
+            cur.execute("SELECT count(*) FROM dim.index_membership "
+                        "WHERE index_name = %(index_name)s", {"index_name": index_name})
+            n_intervals = cur.fetchone()[0]
+            if not n_intervals:
+                cur.execute("SELECT DISTINCT index_name FROM dim.index_membership "
+                            "ORDER BY index_name")
+                known = [r[0] for r in cur.fetchall()]
+                raise RuntimeError(
+                    f"dim.index_membership holds no intervals for {index_name!r} "
+                    f"(known: {known or 'none'}). MDS imports membership from this "
+                    f"project's CSV — build it here, then run the MDS reference "
+                    f"import for that index.")
+
             cur.execute(_SQL, {"start": start, "end": end, "index_name": index_name,
                                "members_only": members_only})
             cols = [d[0] for d in cur.description]
@@ -184,8 +216,8 @@ def read_silver(start: Optional[str] = None, end: Optional[str] = None,
     # cutover date.
     df["symbol"] = df["symbol"].str.replace(r"\.NS$", "", regex=True)
 
-    log.info("MDS silver: %s rows, %s symbols, %s..%s, %s member-rows",
-             f"{len(df):,}", df["symbol"].nunique(),
+    log.info("MDS silver [%s]: %s rows, %s symbols, %s..%s, %s member-rows",
+             index_name, f"{len(df):,}", df["symbol"].nunique(),
              df["date"].min().date(), df["date"].max().date(),
              f"{int(df['is_member'].sum()):,}")
 

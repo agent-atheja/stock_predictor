@@ -116,16 +116,23 @@ def _report_and_persist(oos: pd.DataFrame, univ: pd.DataFrame) -> dict:
     oos.to_parquet(reg / "oos_predictions.parquet", index=False)
     (reg / "metrics.json").write_text(json.dumps(summ, indent=2, default=str))
 
+    # Training MEASURES; it does not deploy. The fitted model goes to
+    # candidate_model/, and only models.promote installs it into final_model/,
+    # which is the one directory models.loader serves to signals and the paper
+    # broker. Writing final_model/ from here is what let a run with OOS IC
+    # 0.0137 replace a gated 0.0211 baseline on 2026-08-26 with no decision
+    # taken and no record that anything had changed.
     X_all, y_all, m_all = make_xy(univ)
     final = train_model(X_all, y_all, m_all["date"])
-    _save_model(final, reg / "final_model")
+    _save_model(final, reg / "candidate_model")
     (reg / "feature_importance.json").write_text(
         json.dumps(final.feature_importance.round(1).to_dict(), indent=2)
     )
     _dump_shap(final, X_all.sample(min(2000, len(X_all)), random_state=0), reg)
     from core.manifest import write_manifest
     write_manifest(cfg.model.registry_dir, extra={"stage": "train", "oos_summary": summ})
-    log.info("Saved final model + OOS predictions + metrics to %s", reg)
+    log.info("Saved CANDIDATE model + OOS predictions + metrics to %s", reg)
+    log.info("Nothing is deployed yet. Gate and install it with: python main.py promote")
     return summ
 
 

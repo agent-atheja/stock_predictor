@@ -25,3 +25,9 @@ datalake/cache/
 # Pre-cutover model registry snapshots — rollback points, not source.
 # Same reasoning as models/registry/: model binaries do not belong in git.
 models/registry_baseline_*/
+
+# Candidate + rollback model directories. final_model/ is tracked because it is
+# what serves; these are measurement and rollback points, not source.
+models/registry/candidate_model/
+models/registry/previous_model/
+models/registry/candidates/
