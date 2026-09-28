@@ -95,6 +95,13 @@ def publish(ranked: pd.DataFrame, as_of, model_version: str = "lgbm_ranker_v1") 
 
     import psycopg2
 
+    # The contract's symbol is MDS's canonical SYMBOL.NS. This project strips the
+    # suffix on read (core/mds_source.py), and publishing it bare meant not one
+    # xsrank row ever joined an ensemble row in common.v_signal_agreement — the
+    # view returned zero overlaps from 2026-08-25 until this was fixed 2026-09-28.
+    ranked = ranked.assign(symbol=[s if s.endswith(".NS") else f"{s}.NS"
+                                   for s in ranked["symbol"].astype(str)])
+
     # Only actionable names carry a direction; the held middle is recorded too,
     # so the book can be reconstructed exactly rather than inferred from the
     # extremes that happened to be traded.
