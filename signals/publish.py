@@ -77,7 +77,36 @@ def _mds_provenance(as_of) -> tuple[Optional[str], Optional[str]]:
     return watermark, vintage
 
 
-def publish(ranked: pd.DataFrame, as_of, model_version: str = "lgbm_ranker_v1") -> int:
+def published_dates(start, end) -> Optional[dict]:
+    """as_of dates this app has published in [start, end], plus ``'__first__'`` →
+    its earliest published date ever. ``None`` when that cannot be known (no DSN,
+    DB down) — the caller must then do nothing rather than assume every date is
+    missing."""
+    from core.mds_source import _load_env
+    _load_env()
+    dsn = os.environ.get("PRED_XSRANK_DSN")
+    if not dsn:
+        log.warning("PRED_XSRANK_DSN not set — cannot tell which dates are missing")
+    if not dsn:
+        return None
+    import psycopg2
+    try:
+        with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT as_of_date FROM common.signal "
+                        "WHERE app_code = %s AND as_of_date BETWEEN %s AND %s",
+                        (APP_CODE, start, end))
+            out: dict = {r[0]: True for r in cur.fetchall()}
+            cur.execute("SELECT min(as_of_date) FROM common.signal WHERE app_code = %s",
+                        (APP_CODE,))
+            out["__first__"] = cur.fetchone()[0]
+        return out
+    except Exception as exc:                           # noqa: BLE001
+        log.error("cannot read published dates (%s) — skipping catch-up", exc)
+        return None
+
+
+def publish(ranked: pd.DataFrame, as_of, model_version: str = "lgbm_ranker_v1",
+            job: str = "generate_daily") -> int:
     """Write the book to stock_predictions. Returns rows published."""
     dsn = os.environ.get("PRED_XSRANK_DSN")
     if not dsn:
@@ -114,7 +143,7 @@ def publish(ranked: pd.DataFrame, as_of, model_version: str = "lgbm_ranker_v1") 
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO meta.prediction_run (app_code, job, as_of_date) "
-                "VALUES (%s,'generate_daily',%s) RETURNING run_id", (APP_CODE, as_of))
+                "VALUES (%s,%s,%s) RETURNING run_id", (APP_CODE, job, as_of))
             run_id = cur.fetchone()[0]
 
             for row in ranked.itertuples(index=False):
