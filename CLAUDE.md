@@ -188,6 +188,18 @@ signals absent from the current book `is_actionable = false` in the same transac
 **retracted, not deleted**, because that is the flag `common.v_signal_agreement` filters on and the
 withdrawal is itself worth keeping.
 
+### Missed sessions are caught up, not lost
+
+`generate_daily` used to score only the newest Gold date, so whenever MDS published two sessions in
+one run (a lost 07:00 slot, or Diwali week's Muhurat Sunday) the older one never got a book —
+2026-10-29, 11-06 and 11-12 were all missing. After the live book is written and published, every
+Gold session in the last `CATCH_UP_LOOKBACK_DAYS` (21) that this app never published is now scored
+and published the `--as-of` way (`meta.prediction_run.job = 'catch_up'`), floored at the first date
+ever published. It is fail-soft and runs after the rebalance, so it cannot touch `signals_latest.*`
+or the paper book. `python -m signals.generate_daily --catch-up-only` does just that step. A
+caught-up date is scored by the model serving *now* — the same one, unless a promotion landed inside
+the window.
+
 ## Leakage safety (do not break)
 
 `validation/walkforward.py` `make_folds` enforces **purge + embargo**: train ends `embargo_days`
