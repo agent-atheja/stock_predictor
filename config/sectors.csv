@@ -10,8 +10,8 @@ ADANIPORTS,Services
 ADANIPOWER,Power
 ATGL,Oil Gas & Consumable Fuels
 ABCAPITAL,Financial Services
-ALKEM,Healthcare
 AMBUJACEM,Construction Materials
+APARINDS,Capital Goods
 APOLLOHOSP,Healthcare
 ASHOKLEY,Capital Goods
 ASIANPAINT,Consumer Durables
@@ -26,6 +26,7 @@ BAJAJFINSV,Financial Services
 BAJAJHLDNG,Financial Services
 BANKBARODA,Financial Services
 BANKINDIA,Financial Services
+MAHABANK,Financial Services
 BDL,Capital Goods
 BEL,Capital Goods
 BHARATFORG,Automobile and Auto Components
@@ -46,7 +47,6 @@ COCHINSHIP,Capital Goods
 COFORGE,Information Technology
 COLPAL,Fast Moving Consumer Goods
 CONCOR,Services
-COROMANDEL,Chemicals
 CUMMINSIND,Capital Goods
 DLF,Realty
 DABUR,Fast Moving Consumer Goods
@@ -75,11 +75,11 @@ HAVELLS,Consumer Durables
 HEROMOTOCO,Automobile and Auto Components
 HINDALCO,Metals & Mining
 HAL,Capital Goods
+HINDCOPPER,Metals & Mining
 HINDPETRO,Oil Gas & Consumable Fuels
 HINDUNILVR,Fast Moving Consumer Goods
 HINDZINC,Metals & Mining
 POWERINDIA,Capital Goods
-HUDCO,Financial Services
 HYUNDAI,Automobile and Auto Components
 ICICIBANK,Financial Services
 ICICIGI,Financial Services
@@ -103,7 +103,6 @@ JINDALSTEL,Metals & Mining
 JIOFIN,Financial Services
 JUBLFOOD,Consumer Services
 KEI,Capital Goods
-KPITTECH,Information Technology
 KALYANKJIL,Consumer Durables
 KOTAKBANK,Financial Services
 LTF,Financial Services
@@ -113,6 +112,7 @@ LTM,Information Technology
 LT,Construction
 LAURUSLABS,Healthcare
 LENSKART,Consumer Services
+LICI,Financial Services
 LODHA,Realty
 LUPIN,Healthcare
 MRF,Automobile and Auto Components
@@ -124,11 +124,13 @@ MARUTI,Automobile and Auto Components
 MFSL,Financial Services
 MAXHEALTH,Healthcare
 MAZDOCK,Capital Goods
+MEESHO,Consumer Services
 MOTILALOFS,Financial Services
 MPHASIS,Information Technology
 MCX,Financial Services
 MUTHOOTFIN,Financial Services
 NHPC,Power
+NLCINDIA,Power
 NMDC,Metals & Mining
 NTPC,Power
 NATIONALUM,Metals & Mining
@@ -159,7 +161,6 @@ SBICARD,Financial Services
 SBILIFE,Financial Services
 SRF,Chemicals
 MOTHERSON,Automobile and Auto Components
-SHREECEM,Construction Materials
 SHRIRAMFIN,Financial Services
 ENRIN,Capital Goods
 SIEMENS,Capital Goods
@@ -175,8 +176,6 @@ TATACAP,Financial Services
 TATACOMM,Telecommunication
 TCS,Information Technology
 TATACONSUM,Fast Moving Consumer Goods
-TATAELXSI,Information Technology
-TATAINVEST,Financial Services
 TMCV,Capital Goods
 TMPV,Automobile and Auto Components
 TATAPOWER,Power
@@ -191,6 +190,7 @@ ULTRACEMCO,Construction Materials
 UNIONBANK,Financial Services
 UNITDSPR,Fast Moving Consumer Goods
 VBL,Fast Moving Consumer Goods
+VAML,Metals & Mining
 VEDL,Metals & Mining
 VMM,Consumer Services
 IDEA,Telecommunication
